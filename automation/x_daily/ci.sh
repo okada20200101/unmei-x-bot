@@ -1,10 +1,23 @@
 #!/usr/bin/env bash
+# 2026-12-23 修正（3点）
+#  A) 投稿の各試行に10分の時間制限 → ハングしても5時間ロックを占有しない
+#  B) 実行ログを常にブランチ log-latest へ退避 → トークン無しで原因を読める
+#  C) 待機の上限を4時間15分に → ジョブの5時間制限に必ず収める
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 A=automation/x_daily
 TODAY=$(TZ=Asia/Tokyo date +%F)
 : > "$A/last_run.log"
 log(){ printf '%s\n' "$*" | tee -a "$A/last_run.log"; }
+
+publish_log(){
+  git config user.name "x-bot" >/dev/null 2>&1 || true
+  git config user.email "x-bot@users.noreply.github.com" >/dev/null 2>&1 || true
+  git add -f "$A/last_run.log" >/dev/null 2>&1 || true
+  git commit -q -m "log $(date -u +%FT%TZ)" -- "$A/last_run.log" >/dev/null 2>&1 || true
+  git push -f origin HEAD:refs/heads/log-latest -q >/dev/null 2>&1 || true
+}
+trap publish_log EXIT
 
 # 1) 本日すでに投稿済み → 即終了
 if [ "${DRY_RUN:-0}" != "1" ] && [ "${PROBE:-0}" != "1" ] && [ -z "${REPOST_ID:-}" ]; then
@@ -40,7 +53,7 @@ else
   python3 -m playwright install chrome || echo "[warn] chrome skipped"
 fi
 
-# 5) 発射時刻まで待つ（インストール後に待つので待機は数分）
+# 5) 発射時刻まで待つ（上限4時間15分。超える窓は即撤退してロックを解放）
 if [ -n "${WAIT_UNTIL:-}" ]; then
   python3 - "$WAIT_UNTIL" <<'PYEOF' 2>&1 | tee -a "$A/last_run.log"
 import sys, time, datetime
@@ -50,15 +63,17 @@ jst=datetime.timezone(datetime.timedelta(hours=9))
 now=datetime.datetime.now(jst)
 t=now.replace(hour=hh,minute=mm,second=ss,microsecond=0)
 d=(t-now).total_seconds()
-if d>16200:
-    print(f"[wait] 待機過大({d:.0f}s) → 撤退"); sys.exit(3)
+if d>15300:
+    print(f"[wait] 待機過大({d:.0f}s) → 撤退",flush=True); sys.exit(3)
 if d>0:
     print(f"[wait] {d:.0f}s until {sys.argv[1]} JST",flush=True); time.sleep(d)
+else:
+    print(f"[wait] 予定時刻を経過({-d:.0f}s) → 待たずに投稿",flush=True)
 print("[wait] release at",datetime.datetime.now(jst).strftime("%H:%M:%S JST"),flush=True)
 PYEOF
 fi
 
-# 6) 投稿（3回まで自動再試行。1回の失敗で日を落とさない）
+# 6) 投稿（1回10分で打ち切り、3回まで再試行）
 XVFB=""
 if [ -n "${X_API_KEY:-}" ]; then
   :
@@ -70,13 +85,16 @@ POSTED=0
 RC=1
 TRY=1
 while [ "$TRY" -le 3 ]; do
-  log "[post] attempt ${TRY}/3"
+  log "[post] attempt ${TRY}/3 (最大10分)"
   set +e
-  $XVFB python3 "$A/daily_run.py" 2>&1 | tee -a "$A/last_run.log"
+  timeout --kill-after=20 600 $XVFB python3 "$A/daily_run.py" 2>&1 | tee -a "$A/last_run.log"
   RC=${PIPESTATUS[0]}
   set -e
+  if [ "$RC" = "124" ] || [ "$RC" = "137" ]; then
+    log "[post] 10分応答なし → 強制終了（ハング検出）"
+  fi
   if grep -q "\[capture\] tweet id" "$A/last_run.log"; then POSTED=1; break; fi
-  if [ "$TRY" -lt 3 ]; then log "[post] 失敗 → 90秒後に再試行"; sleep 90; fi
+  if [ "$TRY" -lt 3 ]; then log "[post] 失敗(rc=${RC}) → 30秒後に再試行"; sleep 30; fi
   TRY=$((TRY+1))
 done
 
@@ -95,6 +113,7 @@ if [ "$POSTED" = "1" ]; then
     git rebase --autostash origin/main -q >/dev/null 2>&1 || true
     sleep 3
   done
+  log "[done] 投稿成立"
   exit 0
 fi
 
