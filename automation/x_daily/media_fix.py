@@ -38,8 +38,18 @@ def log(*a):
     print(*a, flush=True)
 
 
-def run(cmd):
-    r = subprocess.run(cmd, capture_output=True)
+def run(cmd, timeout=180):
+    # CI(GitHub Actions)では ffmpeg が stdin を読みに行って永久待ちになることがある。
+    # -nostdin 強制 + stdin を DEVNULL に + 1コマンドあたり上限180秒 の三重保険で防ぐ。
+    cmd = list(cmd)
+    if cmd and os.path.basename(cmd[0]) == "ffmpeg" and "-nostdin" not in cmd:
+        cmd.insert(1, "-nostdin")
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("ffmpegが%d秒で応答なし(タイムアウト): %s"
+                           % (timeout, " ".join(map(str, cmd[:5]))))
     if r.returncode != 0:
         raise RuntimeError((r.stderr or b"").decode("utf-8", "ignore")[-400:])
     return r.stdout
@@ -102,9 +112,9 @@ def last_sentence_start(src, dur):
     文末の句の後ろに必ず間が入るため、その間ごと最終文を落とせる。
     """
     try:
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-i", src,
+        r = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", src,
                             "-af", "silencedetect=noise=-30dB:d=0.30", "-f", "null", "-"],
-                           capture_output=True)
+                           capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
         txt = (r.stderr or b"").decode("utf-8", "ignore")
         starts = [float(x) for x in re.findall(r"silence_start:\s*([\d.]+)", txt)]
         ends = [float(x) for x in re.findall(r"silence_end:\s*([\d.]+)", txt)]
@@ -260,3 +270,4 @@ def fix(src, dst, label=NEW):
         log("[fix] 音声 末尾発話(まもなく公開)を %.2fs で切断 → %.2fs まで無音で保持"
             " (end_voice.mp3 未配置)" % (cut, total))
     return True
+
