@@ -270,4 +270,3 @@ def fix(src, dst, label=NEW):
         log("[fix] 音声 末尾発話(まもなく公開)を %.2fs で切断 → %.2fs まで無音で保持"
             " (end_voice.mp3 未配置)" % (cut, total))
     return True
-
