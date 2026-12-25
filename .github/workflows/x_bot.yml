@@ -1,10 +1,10 @@
 name: x daily post (unmei / @unmei_meishiki_)
 
 # ============================================================
-#  毎朝 05:00 JST に「1本だけ」投稿する。JST = UTC+9。
+#  毎朝 06:00 JST に「1本だけ」投稿する。JST = UTC+9。
 #
 #  二重投稿を許さない仕組み（2026-10-21 実装）:
-#   1) 5:00 までの待機（WAIT_UNTIL）で投稿時刻を固定
+#   1) 6:00 までの待機（WAIT_UNTIL）で投稿時刻を固定
 #   2) 投稿直前に claims/<JST日付>.lock を git push で原子的に取得
 #      → 同時に何本来ても「投稿まで到達するのは1本」
 #   3) 取得できなかった実行は BUSY として待機し、先行実行が死んでいれば
@@ -20,18 +20,18 @@ name: x daily post (unmei / @unmei_meishiki_)
 
 on:
   schedule:
-    # 〔精度〕05:00 に正確に出すための先行起動（実測遅延 +60分〜+5時間20分を吸収）
-    - cron: "0 16 * * *"    # 01:00 JST
-    - cron: "30 16 * * *"   # 01:30 JST
+    # 〔精度〕06:00 に正確に出すための先行起動（実測遅延 +60分〜+5時間20分を吸収）
     - cron: "0 17 * * *"    # 02:00 JST
     - cron: "30 17 * * *"   # 02:30 JST
-    # 〔保険〕05:00 以降、昼の空白を埋めて 21:00 JST まで。未投稿なら即投稿（投稿済みなら10秒で終了）
+    - cron: "0 18 * * *"    # 03:00 JST
+    - cron: "30 18 * * *"   # 03:30 JST
+    # 〔保険〕06:00 以降、夜の空白を埋めて 21:00 JST まで。未投稿なら即投稿（投稿済みなら10秒で終了）
     - cron: "10 20 * * *"   # 05:10 JST
+    - cron: "0 21 * * *"    # 06:00 JST
+    - cron: "10 21 * * *"   # 06:10 JST
     - cron: "0 23 * * *"    # 08:00 JST
     - cron: "0 2 * * *"     # 11:00 JST
-    - cron: "0 4 * * *"     # 13:00 JST
     - cron: "0 5 * * *"     # 14:00 JST
-    - cron: "0 6 * * *"     # 15:00 JST
     - cron: "0 8 * * *"     # 17:00 JST
     - cron: "0 12 * * *"    # 21:00 JST
   workflow_dispatch:
@@ -96,7 +96,7 @@ jobs:
           DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
           PROBE: ${{ github.event.inputs.probe || '0' }}
           REQUIRE_MEDIA: ${{ github.event.inputs.require_media || '0' }}
-          WAIT_UNTIL: ${{ github.event.inputs.wait_until || '04:58:59' }}
+          WAIT_UNTIL: ${{ github.event.inputs.wait_until || '05:58:59' }}
           FORCE_DATE: ${{ github.event.inputs.force_date || '' }}
           REPOST_ID: ${{ github.event.inputs.repost_id || '' }}
           DELETE_ONLY: ${{ github.event.inputs.delete_only || '0' }}
@@ -112,3 +112,4 @@ jobs:
             automation/x_daily/*.png
             automation/x_daily/today_fixed.mp4
           if-no-files-found: ignore
+
